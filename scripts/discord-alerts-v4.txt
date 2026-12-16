@@ -1,8 +1,9 @@
 /**
- * Season Calendar · Discord Alerts (v4: on-time Tin Man reminders)
+ * Season Calendar · Discord Alerts (v4.1: on-time Tin Man reminders)
  * Paste this whole file into Extensions > Apps Script and click Save.
  * Then pick "everyMinute" in the dropdown and click Run once (no test message is posted).
- * It checks every minute and posts to Discord.
+ * It wakes every minute but only opens the sheet every 5 minutes, or every minute
+ * while a Tin Man summon is less than 21 minutes away (keeps it well under Google's daily limit).
  */
 const TZ = 'America/New_York';
 const TIN_TAB = 'TIN MAN';           // the easy tab clan mates fill in
@@ -43,10 +44,24 @@ function stopAlerts() {
 }
 
 function checkEvents() {
+  // quick check first: open the sheet only when it's needed (opening it can take 10-30 s)
+  const P = PropertiesService.getScriptProperties();
+  const now = Date.now();
+  const last = Number(P.getProperty('lastFull') || 0);
+  let near = false;
+  try {
+    near = JSON.parse(P.getProperty('tinTimes') || '[]').some(t => now >= t - 21 * 60000 && now <= t + LATE_OK);
+  } catch (e) {}
+  if (!near && now - last < 5 * 60000 - 20000) return;
+  P.setProperty('lastFull', String(now));
+  fullCheck_(P);
+}
+
+function fullCheck_(P) {
   const S = settings_();
   if (!S.hook) return;
   checkSeasonEvents_(S);
-  if (S.types['Tin Man']) checkTinMan_(S);
+  if (S.types['Tin Man']) checkTinMan_(S, P);
 }
 
 /* ---------- Events tab (unchanged from v2) ---------- */
@@ -84,11 +99,13 @@ function checkSeasonEvents_(S) {
 }
 
 /* ---------- TIN MAN tab: 20 min, 10 min and "now" reminders ---------- */
-function checkTinMan_(S) {
+function checkTinMan_(S, P) {
   const sh = SpreadsheetApp.getActive().getSheetByName(TIN_TAB);
   if (!sh) return;
   const now = Date.now();
   const rows = sh.getRange(TIN_FIRST_ROW, 1, TIN_SLOTS, 5).getValues(); // A slot, B post, C start, D who, E status
+  // remember the summon times so the quick check knows when to look every minute
+  if (P) P.setProperty('tinTimes', JSON.stringify(rows.map(r => r[2]).filter(d => d instanceof Date).map(d => d.getTime())));
   const due = {}; // key "time|minutes" -> list of slots
 
   rows.forEach((r, i) => {
